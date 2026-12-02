@@ -131,7 +131,7 @@ if (ekey.ok && ekey.json?.ephemeralKey) {
   record('PASS', '/getEKey returns an ephemeral key');
 } else {
   record('FAIL', '/getEKey does not return a key',
-    `got ${ekey.status}. Note this handler makes an HTTP round-trip to its OWN /session route (hardcoding the Railway URL), so it inherits every /session failure and its own rate limiter.`);
+    `got ${ekey.status}. This handler calls OpenAI's /v1/realtime/client_secrets directly; check the backend log for the OpenAI error, and run scripts/realtime-live-test.mjs for a full end-to-end check.`);
 }
 
 section('Calendar');
