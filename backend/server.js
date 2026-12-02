@@ -15,6 +15,7 @@ import audioRoutes from './routes/audioRoutes.js';
 // Import middleware
 import apiKeyMiddleware from './middleware/apiKey.js';
 import errorHandler from './middleware/errorHandler.js';
+import { requireAllowedOrigin } from './middleware/guards.js';
 import rateLimiter from './middleware/rateLimit.js';
 
 // Create Express application
@@ -24,11 +25,16 @@ const app = express();
 // STEP 1: Set up Middleware
 // ============================================================================
 
-// Increase JSON payload limit to 50MB
-app.use(express.json({ limit: '50mb' }));
+// Behind Railway's proxy, req.ip must come from X-Forwarded-For (one hop),
+// otherwise every visitor shares the proxy's IP and the per-IP rate limits
+// either lump all users together or can be spoofed.
+app.set('trust proxy', 1);
 
-// If you're also using URL-encoded data
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+// Only the audio-archive route legitimately receives large bodies (base64 audio).
+app.use('/audio', express.json({ limit: '50mb' }));
+
+// Everything else gets a small body limit.
+app.use(express.json({ limit: '100kb' }));
 
 // Apply CORS middleware globally with configured origins
 app.use(
@@ -39,7 +45,7 @@ app.use(
         callback(null, true);
       } else {
         // If the origin is not allowed, return an error
-        callback(new Error('Not allowed by CORS'));
+        callback(Object.assign(new Error('Not allowed by CORS'), { statusCode: 403 }));
       }
     }
   })
@@ -47,9 +53,6 @@ app.use(
 
 // Apply rate limiting to all requests
 app.use(rateLimiter);
-
-// Parse JSON request bodies
-app.use(express.json());
 
 // Request logging middleware
 app.use((req, res, next) => {
@@ -67,6 +70,9 @@ app.use((req, res, next) => {
 // ============================================================================
 // STEP 2: Define Routes
 // ============================================================================
+
+// In production, browser-facing API routes only accept the allowed frontend origin
+app.use(['/getEKey', '/realtime', '/calendar', '/weather', '/audio'], requireAllowedOrigin);
 
 // Mount all OpenAI routes
 // This will make routes available at /session and /getEKey directly

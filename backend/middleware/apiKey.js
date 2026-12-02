@@ -11,8 +11,8 @@ const apiKeyMiddleware = (req, res, next) => {
   // Extract the API key from the custom header 'x-api-key'
   const apiKey = req.headers['x-api-key'];
   
-  // Check if an API key is provided and if it exists in the allowed API keys
-  if (!apiKey || !config.apiKeys.includes(apiKey)) {
+  // Exact match against the configured keys (config.apiKeys is an array)
+  if (typeof apiKey !== 'string' || !config.apiKeys.includes(apiKey)) {
     // If the API key is missing or invalid, respond with a 403 Forbidden error
     return res.status(403).json({ error: 'Forbidden: Invalid API Key' });
   }

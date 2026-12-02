@@ -62,6 +62,8 @@ export function getRealtimeSettings() {
     maxSessionMs: intFromEnv('REALTIME_MAX_SESSION_MS', 15 * 60 * 1000),
     // Browser-side cap on how many ephemeral keys one IP may mint per minute.
     mintRateLimitPerMinute: intFromEnv('REALTIME_MINT_RATE_LIMIT', 10),
+    // Server-side cap on voice sessions started per UTC day, across everyone.
+    dailyMintLimit: intFromEnv('REALTIME_DAILY_MINT_LIMIT', 150),
   };
 }
 
