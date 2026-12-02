@@ -32,7 +32,9 @@ Browser  --tool call (book table, check weather)-->  This backend  --> Google Ca
 | Route | Purpose | Auth |
 |---|---|---|
 | `GET /session` | Mint an OpenAI Realtime session | `x-api-key` |
-| `GET /getEKey` | Mint just the ephemeral key (what the frontend actually calls) | none |
+| `GET /getEKey` | Mint an ephemeral key plus the model name and idle/max-duration limits (what the frontend actually calls). Rate limited per IP. | none |
+| `POST /realtime/usage` | Frontend reports the token `usage` of each AI response; returns an estimated dollar cost | none |
+| `GET /realtime/usage` | Running token and cost totals since the server started (counts only, no audio or text) | none |
 | `GET /calendar/events` | List reservations | none |
 | `POST /calendar/events` | Create a reservation | none |
 | `PUT /calendar/events/:name` | Update a reservation, keyed by guest name | none |
@@ -42,6 +44,55 @@ Browser  --tool call (book table, check weather)-->  This backend  --> Google Ca
 | `POST /audio/save-audio-transcript` | Archive a session recording to S3 | none |
 
 Only `/session` currently checks the API key. This is a known gap — see **Known issues** below.
+
+## Voice model and configuration
+
+All voice settings live in one file, [`backend/config/realtime.js`](backend/config/realtime.js), and can be
+overridden in `.env` (see `.env.example`). Nothing else in either repository names a model: the browser receives an
+ephemeral key that is already tied to the model chosen here.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `OPENAI_REALTIME_MODEL` | `gpt-realtime-2.1-mini` | Native speech-to-speech. Replaces the retired `gpt-4o-realtime-preview-2024-12-17`. |
+| `OPENAI_REALTIME_VOICE` | `ash` | Same voice as before. |
+| `OPENAI_TRANSCRIPTION_MODEL` | `gpt-4o-mini-transcribe` | Text of what the caller said (shown in the transcript panel). Half the price of the old `whisper-1`. |
+| `REALTIME_IDLE_TIMEOUT_MS` | `120000` | The browser hangs up after this long with no speech. |
+| `REALTIME_MAX_SESSION_MS` | `900000` | Hard cap of 15 minutes per conversation. |
+| `REALTIME_CLIENT_SECRET_TTL_SECONDS` | `60` | How long a minted key can still be used to start a call. |
+| `REALTIME_MINT_RATE_LIMIT` | `10` | Keys minted per IP per minute. |
+
+**Changing the model:** set `OPENAI_REALTIME_MODEL` (or edit `DEFAULT_MODEL`) and restart. If you pick a model that is
+not in `PRICING_PER_MILLION_TOKENS`, everything works but cost estimates show `null` until you add its prices.
+
+Verified 2026-12-01 against <https://developers.openai.com/api/docs/pricing>: `gpt-realtime-2.1-mini` costs
+$10 / $0.30 cached / $20 per 1M **audio** tokens (in / cached in / out) and $0.60 / $0.06 / $2.40 per 1M text tokens.
+The previous model, `gpt-4o-realtime-preview`, is listed by OpenAI as shut down; it was $40 / $2.50 / $80 for audio.
+
+### Estimated cost of a conversation
+
+Measured with the browser end-to-end test (`E2E_SCENARIO=soak`, frontend repo): one continuous conversation,
+about 9.75 minutes, 22 scripted turns, 28 AI responses, token usage as reported by OpenAI and priced with the table
+above. The scripted AI is chatty (it speaks most of every minute), so treat these as a realistic upper range: a normal
+call with pauses and short answers costs less because silence is not billed.
+
+| Conversation length | Estimated cost | Basis |
+|---|---|---|
+| 1 minute | about $0.02 | measured ($0.023 at 63 s) |
+| 5 minutes | about $0.11 | measured ($0.106 at 292 s) |
+| 10 minutes | about $0.22 | measured ($0.216 at 585 s) |
+| 60 minutes | about $1.4 to $1.8 | **extrapolated**, see below |
+
+Assumptions: the cost is dominated by the AI's spoken output (about 20 tokens per second at $20 per million, so
+$0.024 per minute of AI speech). Re-sending the growing conversation history made the second half of the measured run
+cost only about 4% more than the first half (about 109 extra input tokens per response, roughly 92% of input billed at cached
+prices). The 60-minute range projects that growth forward at 2.8 responses per minute, from the cached rate (low end)
+up to `$0.30/M` for all history (high end). Prompt caching is best-effort: if it misses, input is billed at full price
+and long calls cost more. Caller transcription is billed separately by OpenAI (about $0.003 per minute of caller speech
+with `gpt-4o-mini-transcribe`) and is **not** in the numbers above. With the default 15-minute cap, a 60-minute figure
+only applies if you raise `REALTIME_MAX_SESSION_MS`. The OpenAI dashboard remains the source of truth for billing.
+
+**Savings:** audio is billed at $10/$20 per million tokens instead of $32/$64 on `gpt-realtime-2.1` (about 69% less)
+and instead of $40/$80 on the retired preview model (about 75% less).
 
 ## Local setup
 
@@ -62,22 +113,31 @@ setup, and this repo's `scripts/smoke-test.mjs` for an automated pass over every
 ## Testing
 
 ```bash
-npm test
+npm test                                                   # unit tests, no network, free
+node --env-file=.env scripts/realtime-live-test.mjs        # LIVE check against OpenAI (a cent or two)
 ```
 
-`npm test` passes fully, but that is currently a false signal for the app as a whole: the tests mock every outbound
-`fetch`, including the call to OpenAI's session-creation endpoint, so they keep passing even though that endpoint
-was retired (see below). Passing tests here confirm the routing and controller logic, not that the app can hold a
-live conversation — run `scripts/smoke-test.mjs` against a running instance for that.
+`npm test` mocks every outbound `fetch`, so on its own it can pass while the real OpenAI service has moved on (that is
+exactly how the retired endpoint went unnoticed). **`scripts/realtime-live-test.mjs` is the check that matters.** With
+the backend running, it mints a key through `/getEKey`, opens a real Realtime session, speaks two turns of synthetic
+speech (generated with OpenAI TTS), and confirms OpenAI transcribed them and answered with audio, that usage is
+reported, that a bad key is rejected with a clear error and that a nonexistent model is refused with a readable
+message. The frontend repo's `npm run test:e2e` then proves the same thing through the real browser UI.
+`scripts/smoke-test.mjs` still covers the non-voice routes.
 
 ## Known issues
 
-- **The voice agent cannot currently start a conversation.** `POST https://api.openai.com/v1/realtime/sessions`,
-  used in `backend/controllers/openaiController.js`, was retired by OpenAI and now returns `404`. The current
-  endpoint is `POST /v1/realtime/client_secrets`. The model name `gpt-4o-realtime-preview-2024-12-17` is retired
-  too. This needs an update before the demo works again.
+- **Fixed 2026-12-01:** the voice agent could not start a conversation because `POST /v1/realtime/sessions` and the
+  `gpt-4o-realtime-preview-2024-12-17` model had been retired by OpenAI (the endpoint returned `404 Invalid URL`).
+  The backend now uses `POST /v1/realtime/client_secrets` with the GA request shape, and `/getEKey` calls OpenAI
+  directly instead of calling this server's own `/session` over HTTP.
 - **Most routes have no authentication.** `server.js` imports the API-key middleware but only applies it to
-  `/session`. `/getEKey`, `/calendar/*`, `/weather/*`, and `/audio/*` are open to anyone who finds the URL.
+  `/session`. `/getEKey`, `/calendar/*`, `/weather/*`, `/audio/*` and `/realtime/usage` are open to anyone who finds
+  the URL. Anyone can therefore start a billable voice session; `/getEKey` is rate limited per IP
+  (`REALTIME_MINT_RATE_LIMIT`) and sessions are capped by the idle and maximum-duration limits above, but a public
+  deployment still needs real authentication or CAPTCHA in front of it.
+- **Idle/maximum-duration limits are enforced by the browser**, because audio goes straight from the browser to
+  OpenAI. A modified client could ignore them; the 60-second key lifetime only limits when a call can *start*.
 - **The API-key check is a substring match**, not an exact comparison, because `API_KEYS` is read as a raw string
   and checked with `.includes()` rather than being split into a list and compared exactly.
 - **Reservations are keyed by guest name**, not an event ID, so two guests with the same name collide and a
@@ -89,5 +149,5 @@ live conversation — run `scripts/smoke-test.mjs` against a running instance fo
 ## Deployment
 
 Previously deployed on Railway. That deployment has been inactive since November 2025 (idle timeout on a free
-tier) and currently returns `502` on every route — it needs to be redeployed, not just restarted, and the OpenAI
-endpoint fix above applied first.
+tier) and currently returns `502` on every route — it needs to be redeployed, not just restarted. The OpenAI
+endpoint fix above is in this code; the deployed copy does not have it.
