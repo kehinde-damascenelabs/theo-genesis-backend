@@ -4,6 +4,7 @@
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getAllowedOrigins } from './origins.js';
 
 // Get the directory name for proper path resolution
 const __filename = fileURLToPath(import.meta.url);
@@ -37,7 +38,9 @@ const config = {
   environment: process.env.NODE_ENV || 'development',
   
   // API configurations
-  apiKeys: process.env.API_KEYS,
+  // Comma-separated list, split so the middleware can compare EXACTLY. (It used to
+  // be the raw string, and String.includes() let any substring of it through.)
+  apiKeys: process.env.API_KEYS.split(',').map((k) => k.trim()).filter(Boolean),
   openAIKey: process.env.OPENAI_API_KEY,
   weatherApiKey: process.env.WEATHER_API_KEY,
   
@@ -49,18 +52,18 @@ const config = {
     bucketName: process.env.AWS_S3_BUCKET_NAME || 'transcript-storage'
   },
   
-  // CORS configuration
+  // CORS configuration. In production the browser origins allowed to call this API
+  // come from CORS_ALLOWED_ORIGINS (comma-separated, e.g. your Vercel URL).
   corsOptions: {
-    allowedOrigins: 
-      process.env.NODE_ENV === 'production'
-        ? ['https://ai-voice-agent-v0-1.vercel.app', 'http://localhost:3001']
-        : [`http://localhost:${process.env.F_LOCAL_HOST_PORT || 3001}`]
+    get allowedOrigins() {
+      return getAllowedOrigins();
+    }
   },
-  
+
   // Rate limiting
   rateLimit: {
     windowMs: 60 * 1000, // 1 minute
-    max: process.env.RATE_LIMIT_MAX || 5
+    max: Number(process.env.RATE_LIMIT_MAX) || 120
   },
   
   // File paths

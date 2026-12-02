@@ -22,13 +22,16 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
-    "googleapis": "^105.0.0",
+    "googleapis": "^190.0.0",
     "node-fetch": "^3.3.2",
     "open": "^10.1.1"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.1.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "supertest": "^7.1.0",
-    "vitest": "^3.1.1"
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

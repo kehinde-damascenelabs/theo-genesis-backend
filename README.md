@@ -131,15 +131,17 @@ message. The frontend repo's `npm run test:e2e` then proves the same thing throu
   `gpt-4o-realtime-preview-2024-12-17` model had been retired by OpenAI (the endpoint returned `404 Invalid URL`).
   The backend now uses `POST /v1/realtime/client_secrets` with the GA request shape, and `/getEKey` calls OpenAI
   directly instead of calling this server's own `/session` over HTTP.
-- **Most routes have no authentication.** `server.js` imports the API-key middleware but only applies it to
-  `/session`. `/getEKey`, `/calendar/*`, `/weather/*`, `/audio/*` and `/realtime/usage` are open to anyone who finds
-  the URL. Anyone can therefore start a billable voice session; `/getEKey` is rate limited per IP
-  (`REALTIME_MINT_RATE_LIMIT`) and sessions are capped by the idle and maximum-duration limits above, but a public
-  deployment still needs real authentication or CAPTCHA in front of it.
+- **There is no user login.** The API-key check (`x-api-key`, exact match since 2026-12-02) protects only `/session`.
+  The routes the browser itself calls (`/getEKey`, `/realtime/usage`, `/calendar/*`, `/weather/*`, `/audio/*`) cannot
+  carry a secret, because anything in a browser bundle is public. They are protected by abuse limits instead:
+  in production they accept only the origins listed in `CORS_ALLOWED_ORIGINS` (others get 403), are rate limited per
+  IP (`RATE_LIMIT_MAX`, `REALTIME_MINT_RATE_LIMIT`), and voice sessions are capped per day across all users
+  (`REALTIME_DAILY_MINT_LIMIT`, default 150, about $50/day worst case at the 15-minute cap). A script that forges an
+  `Origin` header can still use the API within those limits, so a public deployment that matters needs real
+  authentication or CAPTCHA in front of it. Make sure `NODE_ENV=production` is set on the host.
 - **Idle/maximum-duration limits are enforced by the browser**, because audio goes straight from the browser to
   OpenAI. A modified client could ignore them; the 60-second key lifetime only limits when a call can *start*.
-- **The API-key check is a substring match**, not an exact comparison, because `API_KEYS` is read as a raw string
-  and checked with `.includes()` rather than being split into a list and compared exactly.
+- **Fixed 2026-12-02:** the API-key check was a substring match. `API_KEYS` is now split on commas and compared exactly.
 - **Reservations are keyed by guest name**, not an event ID, so two guests with the same name collide and a
   `DELETE` can cancel the wrong booking.
 - **State is in-memory.** A restart of the process loses the ability to edit or cancel any reservation made before

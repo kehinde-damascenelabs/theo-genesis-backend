@@ -12,6 +12,7 @@ import {
   getUsageSummary,
 } from '../controllers/openaiController.js';
 import apiKeyMiddleware from '../middleware/apiKey.js';
+import { dailyMintCap } from '../middleware/guards.js';
 
 const router = express.Router();
 
@@ -31,13 +32,13 @@ const mintLimiter = rateLimit({
  * @apiHeader {String} x-api-key API key for authentication
  * @apiSuccess {Object} session OpenAI client_secrets response ({ value, expires_at, session })
  */
-router.get('/session', apiKeyMiddleware, mintLimiter, createSession);
+router.get('/session', apiKeyMiddleware, mintLimiter, dailyMintCap, createSession);
 
 /**
  * @api {get} /getEKey Get an ephemeral key
  * @apiSuccess {Object} body { ephemeralKey, expiresAt, model, idleTimeoutMs, maxSessionMs }
  */
-router.get('/getEKey', mintLimiter, getEphemeralKey);
+router.get('/getEKey', mintLimiter, dailyMintCap, getEphemeralKey);
 
 /** Token usage reporting / cost estimate (no secrets, no audio). */
 router.post('/realtime/usage', recordUsage);
